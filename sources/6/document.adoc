@@ -1,0 +1,102 @@
+= PN 6: capture schema format
+:docnumber: 6
+:edition: 1
+:revdate: 2026-09-26
+:copyright-year: 2026
+:language: en
+:title: Capture schema format
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Parsanol specifications series that defines
+the requirements for grammar authoring, artifact interchange, and model
+integration across the Parsanol parsing stack.
+
+== Introduction
+
+A PG artifact declares, per entry, what a language-specific data model
+must implement: the *binding-requirements schema*. The schema is derived
+from the artifact's own bindings and example tests — never hand-written —
+and is pinned to the artifact checksum. This specification defines the
+schema format, its derivation, and its TypeScript materialization.
+
+== Scope
+
+This document applies to every PG artifact with `binding_version` 1 or
+later, in every consumer language (Ruby, Rust, TypeScript/wasm).
+
+== Schema derivation
+
+The schema of an artifact is a function of the artifact alone:
+
+* one record per entry: `root`, `fields`, `examples`;
+* one field per binding `path`: `type` (string), `card` (string), and
+  `preprocess` (string, present only when the binding declares one);
+* `examples` lists the artifact's `example` tests (input plus expected
+  captures) whose entry is unset or equal to this entry.
+
+The committed form is `schemas/<flavor>.schema.json`:
+
+[source,json]
+----
+{ "grammar": "...", "artifact_checksum": "sha256:...",
+  "schema": { "<entry>": { "root": "...", "fields": { "<path>":
+    { "type": "...", "card": "..." } }, "examples": [ ... ] } } }
+----
+
+A schema is valid for exactly the artifact whose checksum it pins.
+
+== Field types and cardinalities
+
+[cols="1,3"]
+|===
+| type | materialized value
+
+| string | character text of the capture (leaf `value`)
+| integer | Ruby `Integer()` semantics: radix prefixes `0x`/`0b`/`0o`,
+underscores allowed; non-integers are errors
+| float | Ruby `Float()` semantics
+| boolean | `true`, or case-insensitive `"true"`; everything else false
+|===
+
+[cols="1,3"]
+|===
+| card | materialized cardinality
+
+| `1` | scalar; absent capture binds nothing
+| `*`, `1*` | array; per-index element objects group sibling bindings
+by their `[]` prefix
+| `0..1` | nullable; absent capture binds `null`
+|===
+
+Non-scalar captures are refused for `string` casts by both engines:
+capture leaves (`Parsanol::Slice`, native leaf objects) are the shape
+contract's scalars.
+
+== TypeScript materialization
+
+One interface per entry; one property per bound field path leaf.
+`entry` and path leaves are camelCased on `([A-Za-z0-9])_([a-z])`
+boundaries (both the underscore and the following lowercase are
+consumed); entry names capitalize across namespace dots (`a.b` →
+`AbB`-style concatenated). Types: `integer`/`float` → `number`,
+`boolean` → `boolean`, else `string`; cards ending `*` append `[]`,
+`0..1` appends `| null`. Generated files are accelerators for IDEs; the
+runtime remains schema-driven.
+
+[appendix]
+== Annex A: parsanol-tree/v2 shape contract (normative)
+
+The `shape` field of every artifact MUST equal `parsanol-tree/v2`.
+Engines MUST verify it at load and refuse mismatches loudly.
+
+A v2 shape tree is JSON: capture occurrences are objects with exactly
+`value` (matched text), `line` and `column` (one-based), `offset`
+(zero-based byte offset), and `length` (byte length); repetition results
+are arrays; named groups are objects keyed by capture name. Engines MUST
+produce identical trees for identical grammar, entry, and input
+(differential parity gates enforce this on CI).
