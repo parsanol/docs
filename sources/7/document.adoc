@@ -1,0 +1,82 @@
+= PN 7: conformance protocol
+:docnumber: 7
+:edition: 1
+:revdate: 2026-09-26
+:copyright-year: 2026
+:language: en
+:title: Conformance protocol: corpora, promotion, and the pending ledger
+:doctype: standard
+:status: published
+:mn-document-class: ribose
+:mn-output-extensions: xml,html,pdf,rxl
+:local-cache-only:
+
+.Foreword
+This document is part of the Parsanol specifications series that defines
+the requirements for grammar authoring, artifact interchange, and model
+integration across the Parsanol parsing stack.
+
+== Introduction
+
+Conformance is a property of artifacts, not of engines' intentions: the
+same corpus, executed by every engine against the same checksum-verified
+artifact, MUST produce identical results. This document defines the
+corpus format, the promotion rule that grows it, the runners, and the
+pending ledger that records — rather than hides — divergences.
+
+== Corpus format
+
+`corpora/<flavor>/corpus.json`:
+
+[source,json]
+----
+{ "grammar": "...", "artifact_checksum": "sha256:...",
+  "cases": [ { "input": "...", "kind": "accept|example",
+               "parsanol_tree": { ... },
+               "bound": { ... },
+               "bound_hash": "sha256:..." } ] }
+----
+
+`parsanol_tree` is the parsanol-tree/v2 shape (PN 6 Annex A); `bound` is
+the attribute map after bindings application; `bound_hash` is the
+SHA-256 of the canonical JSON of `bound`.
+
+== Promotion rule
+
+A case is promoted when the reference (Ruby) engine parses the input on
+the current artifact: the case freezes that input's tree, bound map, and
+bound hash. Reject inputs are promoted by absence: a corpus entry that
+fails to parse on the reference MUST NOT appear. Regeneration is part of
+the grammar PR pipeline; a corpus diff is a review artifact.
+
+== Runners
+
+* Ruby: `Parsanol::PG::Artifact#run_tests` / `#run_test_list`.
+* Rust: `parsanol::pg` `run_tests` / `run_test_list` (native portable
+  engine + bindings runtime).
+* TypeScript: `src/pg/suite.ts` through the vendored wasm runtime.
+
+The cross-runtime gate: for the same artifact set, every runner is green
+on every embedded suite and corpus; `bound` maps compare structurally,
+and `bound_hash` equality is the byte-level check. Test runs MUST
+execute under resource containment (engine VMs fail closed: invalid
+grammars — unbounded repetitions over empty-matchable bodies — are
+rejected at compile time, and the VM breaks on non-progressing
+iterations).
+
+== Pending ledger
+
+An engine divergence that survives triage is recorded in the pending
+ledger (name, artifact checksum, input, engines agreeing and diverging,
+owner, date). A corpus case that is pending in any engine blocks release
+of the affected flavor. The ledger is migrated from
+pubid-ts `conformance/pending.yaml` and lives beside the corpora.
+
+== Version triple and release order
+
+Co-released: the grammar version (PG source header), the artifact set
+(checksums), and `binding_version`. Capture renames or removals are
+breaking (major); new alternatives or fields are minor; corpus growth is
+patch. Release order and triggering remain OWNER-FROZEN (TODO 13/P5)
+until the full PG program completes; this document defines the version
+semantics only.
