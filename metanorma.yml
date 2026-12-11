@@ -7,6 +7,8 @@ metanorma:
       - sources/3/document.adoc
       - sources/4/document.adoc
       - sources/5/document.adoc
+      - sources/6/document.adoc
+      - sources/7/document.adoc
 
   collection:
     organization: "Parsanol"
