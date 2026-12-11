@@ -22,6 +22,8 @@ PN 2:: The PG artifact format
 PN 3:: PG foreign-grammar import (ABNF, ISO EBNF, pest)
 PN 4:: PG integration with lutaml-model
 PN 5:: PG testing and rule documentation
+PN 6:: Capture schema format
+PN 7:: Conformance protocol: corpora, promotion, and the pending ledger
 
 == Document structure
 
@@ -33,6 +35,8 @@ format.
 `3.adoc`::: Foreign-grammar import
 `4.adoc`::: lutaml-model integration
 `5.adoc`::: PG testing and rule documentation
+`6.adoc`::: Capture schema format
+`7.adoc`::: Conformance protocol: corpora, promotion, and the pending ledger
 
 `_site/`:: generated documentation in multiple formats (HTML, PDF, XML).
 
