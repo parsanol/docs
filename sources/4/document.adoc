@@ -1,10 +1,10 @@
-= PN 4: PG integration with lutaml-model
+= PN 4: PARG integration with lutaml-model
 :docnumber: 4
 :edition: 1
-:revdate: 2026-09-25
+:revdate: 2026-12-15
 :copyright-year: 2026
 :language: en
-:title: PG integration with lutaml-model
+:title: PARG integration with lutaml-model
 :doctype: standard
 :status: published
 :mn-document-class: ribose
@@ -22,7 +22,7 @@ lutaml-model defines two layers for a domain: the *information model*
 (classes, attributes, types) and its *serialization models* — mappings
 to YAML, JSON, and XML. This document specifies the third serialization
 path: *identifier strings and other domain strings*, parsed and rendered
-by PG artifacts.
+by PARG artifacts.
 
 The parsanol grammar is the "serialization from string" input path of
 lutaml-model. The grammar never bypasses the model layer: a parse fills
@@ -61,7 +61,7 @@ built-in XML, JSON, and YAML formats do.
 
 [source,ruby]
 ----
-Parsanol::PG::Lutaml.register(
+Parsanol::PARG::Lutaml.register(
   IsoIdentifier,
   format_name: :pubid_iso,
   artifact: "artifacts/iso.json",
@@ -107,6 +107,6 @@ follows the same one-source rule in reverse.
 == Reference application
 
 https://github.com/pubid/pubid-grammar[pubid-grammar] applies this
-specification end to end: language-independent grammars as PG sources,
+specification end to end: language-independent grammars as PARG sources,
 versioned artifacts, conformance corpora, and per-language binding specs
 for the pubid identifier families (Ruby, TypeScript, Rust).

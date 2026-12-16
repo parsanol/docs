@@ -17,11 +17,11 @@ information models.
 
 == Documents
 
-PN 1:: PG — The Parsanol grammar language
-PN 2:: The PG artifact format
-PN 3:: PG foreign-grammar import (ABNF, ISO EBNF, pest)
-PN 4:: PG integration with lutaml-model
-PN 5:: PG testing and rule documentation
+PN 1:: PARG — The Parsanol grammar language
+PN 2:: The PARG artifact format
+PN 3:: PARG foreign-grammar import (ABNF, ISO EBNF, pest)
+PN 4:: PARG integration with lutaml-model
+PN 5:: PARG testing and rule documentation
 PN 6:: Capture schema format
 PN 7:: Conformance protocol: corpora, promotion, and the pending ledger
 
@@ -30,11 +30,11 @@ PN 7:: Conformance protocol: corpora, promotion, and the pending ledger
 `sources/`:: source files for the Parsanol specifications, in Metanorma
 format.
 
-`1.adoc`::: PG — The Parsanol grammar language
-`2.adoc`::: The PG artifact format
+`1.adoc`::: PARG — The Parsanol grammar language
+`2.adoc`::: The PARG artifact format
 `3.adoc`::: Foreign-grammar import
 `4.adoc`::: lutaml-model integration
-`5.adoc`::: PG testing and rule documentation
+`5.adoc`::: PARG testing and rule documentation
 `6.adoc`::: Capture schema format
 `7.adoc`::: Conformance protocol: corpora, promotion, and the pending ledger
 
@@ -43,11 +43,11 @@ format.
 == Related repositories
 
 * https://github.com/parsanol/parsanol-rs[parsanol-rs] — the Rust engine
-  (walker, bytecode VM, wasm) and PG artifact consumer
+  (walker, bytecode VM, wasm) and PARG artifact consumer
 * https://github.com/parsanol/parsanol-ruby[parsanol-ruby] — the Ruby gem:
-  the PG compiler, artifact tooling, and native bindings over parsanol-rs
+  the PARG compiler, artifact tooling, and native bindings over parsanol-rs
 * https://github.com/pubid/pubid-grammar[pubid-grammar] — the reference
-  application of PG: language-independent grammars, artifacts, corpora and
+  application of PARG: language-independent grammars, artifacts, corpora and
   binding specs
 
 == Building the documentation
@@ -71,4 +71,4 @@ metanorma site generate --agree-to-terms
 Issues and pull requests are welcome. Specification changes follow the
 same review discipline as engine changes: the normative statements in
 these documents are the contract that parsanol-rs, parsanol-ruby, and the
-PG tooling are tested against.
+PARG tooling are tested against.

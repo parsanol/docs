@@ -1,10 +1,10 @@
-= PN 2: The PG artifact format
+= PN 2: The PARG artifact format
 :docnumber: 2
 :edition: 1
-:revdate: 2026-09-25
+:revdate: 2026-12-15
 :copyright-year: 2026
 :language: en
-:title: The PG artifact format
+:title: The PARG artifact format
 :doctype: standard
 :status: published
 :mn-document-class: ribose
@@ -18,9 +18,9 @@ integration across the Parsanol parsing stack.
 
 == Introduction
 
-PG sources (PN 1) compile to an *artifact*: a JSON envelope that carries
+PARG sources (PN 1) compile to an *artifact*: a JSON envelope that carries
 the portable grammar, the capture bindings, the preprocessing steps, the
-table manifest, the lint report, and the original PG source, bound
+table manifest, the lint report, and the original PARG source, bound
 together by a canonical checksum. The artifact is the ONLY parsing
 input for consumers: they never re-transcribe rules.
 
@@ -41,7 +41,7 @@ A conforming artifact consumer SHALL:
 A conforming artifact producer SHALL:
 
 * emit the canonical checksum specified in <<checksum>>;
-* embed the original PG source, making the artifact self-contained;
+* embed the original PARG source, making the artifact self-contained;
 * ship every referenced table with the artifact.
 
 == Envelope
@@ -52,7 +52,8 @@ A conforming artifact producer SHALL:
   "version": "1.2.0",
   "grammar": "Demo",
   "shape": "parsanol-tree/v2",
-  "binding_version": 1,
+  "edition": 2,
+  "binding_version": 2,
   "entries": {
     "identifier": {
       "root": "iso_identifier",
@@ -69,8 +70,16 @@ A conforming artifact producer SHALL:
   },
   "tables": { "stages": "stages.yaml" },
   "lint": { "order_warnings": ["..."] },
-  "source": "...the original .pg text...",
-  "checksum": "sha256:..."
+  "render": { "default": [ { "field": "stage" }, { "literal": "-" },
+                           { "field": "code" } ] },
+  "derive": { "urn": "urn:{stage}:{code}" },
+  "source": "...the original .parg text...",
+  "validated": { "lint_errors": 0, "lint_warnings": 0,
+                 "tests_total": 1, "tests_failures": 0,
+                 "self_test": true },
+  "checksum": "sha256:...",
+  "byte_checksum": "sha256:...",
+  "semantics_hash": "sha256:..."
 }
 ----
 
@@ -79,16 +88,23 @@ A conforming artifact producer SHALL:
 | Field | Meaning
 
 | `version`
-| grammar version from the PG header
+| grammar version from the PARG header
 
 | `grammar`
-| grammar name from the PG header
+| grammar name from the PARG header
 
 | `shape`
 | the parsanol-shape contract the artifact was compiled against
 
+| `edition`
+| the tree-shape edition the artifact was compiled under (2 — the only
+  edition; edition-1 spellings are rejected with the recompile
+  instruction)
+
 | `binding_version`
-| independent version for model-side binding changes
+| independent version for model-side binding changes: 1 = the v1
+  preprocess vocabulary, 2 = the v1.1 vocabulary (PN 1); engines refuse
+  a higher value
 
 | `entries`
 | entry name → root rule, portable grammar, bindings
@@ -103,10 +119,33 @@ A conforming artifact producer SHALL:
 | recorded order-dependence warnings (PN 1)
 
 | `source`
-| the original `.pg` text
+| the original `.parg` text
 
 | `checksum`
 | canonical sha256 over the envelope excluding the field itself
+
+| `byte_checksum`
+| the sha256 over the exact artifact bytes — the one-pass load tier
+  (<<byte-tier>>)
+
+| `validated`
+| the bake receipt — lint totals, embedded-test totals, self-test flag
+  (<<validated>>)
+
+| `semantics_hash`
+| the behavior fingerprint — skips producer metadata and both digests
+  (<<semantics-hash>>)
+
+| `render` / `derive`
+| the string side: field compositions and interpolation templates
+  (<<render-derive>>)
+
+| `model_bindings`
+| opt-in rule → model sidecar (version 1 table); absent unless
+  compiled with `--model-bindings` (<<model-bindings>>)
+
+| `compiler_version` / `unicode_tables`
+| producer provenance, excluded from the `semantics_hash`
 |===
 
 == Canonical checksum [[checksum]]
@@ -125,17 +164,124 @@ the `checksum` field removed. Canonical JSON is:
   in an envelope.
 
 The canonical form is defined once, by this document. The Ruby compiler
-and the Rust loader (`parsanol::pg`) both implement it, and their byte
+and the Rust loader (`parsanol::parg`) both implement it, and their byte
 agreement is pinned by cross-language tests on a shared fixture.
+
+== Integrity tiers [[tiers]]
+
+Four attestations travel an artifact. The canonical checksum pins the
+content (<<checksum>>); the byte checksum pins the bytes; the validated
+receipt records the bake; the semantics hash pins the behavior.
+
+=== The byte-checksum tier [[byte-tier]]
+
+`byte_checksum` is the sha256 digest over the exact artifact file bytes,
+computed with the stored `byte_checksum` value itself replaced by 64
+zero characters (the zero-hole protocol). It is verified FIRST on load —
+one pass over the bytes, no parse and no canonicalization — so a flipped
+bit, a wrong file, or a line-ending-mangled checkout is rejected before
+any parse work. Loaders that only see a parsed envelope fall back to the
+canonical tier; an artifact without the field is canonical-tier only.
+
+=== The validated bake receipt [[validated]]
+
+`validated` carries the compiler's bake report:
+
+[cols="1,3"]
+|===
+| Field | Meaning
+
+| `lint_errors`
+| always 0 — the compiler refuses to emit with lint errors
+
+| `lint_warnings`
+| the recorded lint warning count (PN 1)
+
+| `tests_total` / `tests_failures`
+| the embedded test totals; a failing test fails the bake, so failures
+  are 0 by construction
+
+| `self_test`
+| the native self-test flag
+|===
+
+The receipt is covered by both digests: "was this grammar validated" is
+a field read on the artifact, not an out-of-band claim.
+
+=== The semantics hash [[semantics-hash]]
+
+`semantics_hash` is the sha256 over the canonical JSON of the envelope
+with the producer metadata (`compiler_version`, `unicode_tables`) and
+both digests (`checksum`, `byte_checksum`) excluded. It is stable across
+re-bakes by a newer compiler: a freshness gate can tell "re-baked by a
+newer producer" from "the grammar changed" without re-verifying by
+hand, and SHALL compare the hash, not the bytes.
+
+== The packed carrier (.pargc) [[packed]]
+
+The JSON envelope may be distributed packed, as a `.pargc` file (the
+carrier format v2):
+
+* an 8-byte magic, `PARGBIN1`, leading the file;
+* a sha256 over the exact file bytes (the packed form's byte tier);
+* a MessagePack index carrying the *small envelope* — the envelope
+  without the per-entry grammar and resync bodies;
+* MessagePack body blocks, decoded on first use.
+
+Packing is a deterministic function of the envelope: the same envelope
+produces the same carrier bytes, and a packed artifact and its JSON form
+yield identical trees and the same `semantics_hash`. The JSON envelope
+remains loadable forever — packing is a distribution choice, not a
+second contract — and a loader given a path sniffs the magic to accept
+either form through the same door.
+
+== Render and derive [[render-derive]]
+
+`render` and `derive` are top-level sections of the artifact (outside
+the grammar block) and travel its checksum.
+
+* `render` maps a variant name to an ordered composition of steps —
+  `field` (read a bound capture) and `literal` (fixed text), plus
+  conditional steps — producing a string from the *bound* map; a
+  grammar without bindings renders nothing.
+* `derive` maps a name to an interpolation template over the bound map
+  (`{field}` placeholders).
+
+Both run through the generic per-tier renderers: byte-identical output
+on every runtime by construction.
+
+== Model bindings [[model-bindings]]
+
+A compiler MAY embed an opt-in rule → model sidecar (`model_bindings`,
+a `version: 1` table of keys, models, captures, children, and
+defaults). The sidecar is checksummed with the envelope; an artifact
+compiled without it is byte-identical to one compiled before the
+feature existed.
+
+== The export lane [[export]]
+
+The artifact also feeds two export consumers, both reading the verified
+envelope and never the source:
+
+* *decoder targets* — the artifact lowers to a decoder-facing grammar
+  (XGrammar, llguidance) for constrained decoding; constructs that do
+  not map are rejected loudly at export time;
+* *the normative text export* — the sealed artifact renders as
+  RFC 5234/7405 ABNF or W3C XML-notation EBNF text: a pure function of
+  the verified envelope (the same bytes render byte-identical text), a
+  header pinning the artifact checksum, grammar name, version, and
+  declared entries, `##` doc comments carried as comment lines, and
+  constructs a context-free text cannot state rejected by name, never
+  silently.
 
 == Parsing with an artifact
 
 Artifacts are consumed natively by every backend:
 
-* *parsanol-rs* — `parsanol::pg::PgArtifact` verifies the checksum and
+* *parsanol-rs* — `parsanol::parg::PargArtifact` verifies the checksum and
   extracts the portable `Grammar` of any entry for the walker, VM or
   wasm.
-* *parsanol-ruby* — `Parsanol::PG::Artifact#parse` is native-first: the
+* *parsanol-ruby* — `Parsanol::PARG::Artifact#parse` is native-first: the
   envelope's grammar JSON is registered with the Rust engine directly,
   with no Ruby recompilation. The Ruby atom runtime remains available as
   `mode: :ruby` and as the fallback on platforms without the native
@@ -161,6 +307,6 @@ fails.
 == Relationship to other specifications
 
 * The source language is specified in PN 1.
-* Foreign-grammar import produces PG sources, which then compile to
+* Foreign-grammar import produces PARG sources, which then compile to
   artifacts per this document (PN 3).
 * The model-side binding of artifacts is specified in PN 4.
