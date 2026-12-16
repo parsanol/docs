@@ -1,7 +1,7 @@
 = PN 6: capture schema format
 :docnumber: 6
 :edition: 1
-:revdate: 2026-09-26
+:revdate: 2026-12-15
 :copyright-year: 2026
 :language: en
 :title: Capture schema format
@@ -18,7 +18,7 @@ integration across the Parsanol parsing stack.
 
 == Introduction
 
-A PG artifact declares, per entry, what a language-specific data model
+A PARG artifact declares, per entry, what a language-specific data model
 must implement: the *binding-requirements schema*. The schema is derived
 from the artifact's own bindings and example tests — never hand-written —
 and is pinned to the artifact checksum. This specification defines the
@@ -26,7 +26,7 @@ schema format, its derivation, and its TypeScript materialization.
 
 == Scope
 
-This document applies to every PG artifact with `binding_version` 1 or
+This document applies to every PARG artifact with `binding_version` 1 or
 later, in every consumer language (Ruby, Rust, TypeScript/wasm).
 
 == Schema derivation

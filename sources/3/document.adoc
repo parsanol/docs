@@ -1,10 +1,10 @@
-= PN 3: PG foreign-grammar import (ABNF, ISO EBNF, pest)
+= PN 3: PARG foreign-grammar import (ABNF, ISO EBNF, pest)
 :docnumber: 3
 :edition: 1
-:revdate: 2026-09-25
+:revdate: 2026-12-15
 :copyright-year: 2026
 :language: en
-:title: PG foreign-grammar import
+:title: PARG foreign-grammar import
 :doctype: standard
 :status: published
 :mn-document-class: ribose
@@ -18,30 +18,30 @@ integration across the Parsanol parsing stack.
 
 == Introduction
 
-PG (PN 1) is the single source of truth for parsanol grammars. To make
+PARG (PN 1) is the single source of truth for parsanol grammars. To make
 adoption of existing grammars mechanical, this document specifies
 importers that convert grammars written in ABNF (RFC 5234 with the RFC
 7405 case prefixes), EBNF (ISO 14977), and pest (the Rust PEG DSL) into
-PG source text.
+PARG source text.
 
-The import pipeline has one non-negotiable property: **the emitted PG
+The import pipeline has one non-negotiable property: **the emitted PARG
 text is the deliverable.** It is committed to the adopting repository
 and thereafter compiled like any hand-written grammar (PN 2). Importers
 are migration tools, not a parallel grammar path; the single-source
 property survives the migration.
 
-An importer SHALL self-check its output: the emitted PG text must
-re-parse under the PG grammar before the import succeeds.
+An importer SHALL self-check its output: the emitted PARG text must
+re-parse under the PARG grammar before the import succeeds.
 
 == Semantic conversion principles
 
 Each importer documents every semantic conversion it performs in the
 emitted header. Conversions fall into three classes:
 
-. *Faithful*: the foreign construct has an exact PG counterpart.
-. *Approximate*: PG expresses the same intent with a stated
+. *Faithful*: the foreign construct has an exact PARG counterpart.
+. *Approximate*: PARG expresses the same intent with a stated
   approximation; each occurrence is noted in the emitted header.
-. *Rejected*: the construct has no honest PG counterpart; the import
+. *Rejected*: the construct has no honest PARG counterpart; the import
   fails with an explanatory error rather than producing a silently
   different grammar.
 
@@ -49,7 +49,7 @@ emitted header. Conversions fall into three classes:
 
 [cols="2,2,1"]
 |===
-| ABNF | PG | Class
+| ABNF | PARG | Class
 
 | bare `"abc"` — case-insensitive by specification
 | `%i"abc"`
@@ -85,7 +85,7 @@ emitted header. Conversions fall into three classes:
 | rejected: not machine-parseable
 |===
 
-*The one deep semantic difference:* ABNF alternation is unordered; PG's
+*The one deep semantic difference:* ABNF alternation is unordered; PARG's
 is ordered. The compile-time lint (PN 1) flags every order-dependent
 branch the import produces, so mechanical transliterations become
 reviewable instead of silently different.
@@ -94,7 +94,7 @@ reviewable instead of silently different.
 
 [cols="2,2,1"]
 |===
-| ISO EBNF | PG | Class
+| ISO EBNF | PARG | Class
 
 | `"…"`, `'…'` terminals
 | exact strings
@@ -126,7 +126,7 @@ reviewable instead of silently different.
 
 [cols="2,2,1"]
 |===
-| pest | PG | Class
+| pest | PARG | Class
 
 | `\|`, `!`, `&`, `*`, `+`, `?`
 | direct (`*x`, `1*x`, `[ x ]`)
@@ -146,7 +146,7 @@ reviewable instead of silently different.
 
 | `~`
 | sequence, plus a header note
-| approximate: pest inserts implicit WHITESPACE at `~`; PG does not —
+| approximate: pest inserts implicit WHITESPACE at `~`; PARG does not —
   whitespace must be made explicit
 
 | `_{ }`, `@{ }`, `${ }` modifiers; `name_` silent rules
@@ -159,11 +159,11 @@ reviewable instead of silently different.
 
 | `WHITESPACE`, `Comment` implicit rules
 | import fails
-| rejected: pest applies them implicitly; PG whitespace is explicit
+| rejected: pest applies them implicitly; PARG whitespace is explicit
 |===
 
 == Relationship to other specifications
 
 * The target language is specified in PN 1; the compiled output in PN 2.
-* Importers are implemented in the parsanol-ruby PG tooling
-  (`Parsanol::PG::Import`).
+* Importers are implemented in the parsanol-ruby PARG tooling
+  (`Parsanol::PARG::Import`).
