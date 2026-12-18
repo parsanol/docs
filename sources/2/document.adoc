@@ -20,9 +20,10 @@ integration across the Parsanol parsing stack.
 
 PARG sources (PN 1) compile to an *artifact*: a JSON envelope that carries
 the portable grammar, the capture bindings, the preprocessing steps, the
-table manifest, the lint report, and the original PARG source, bound
-together by a canonical checksum. The artifact is the ONLY parsing
-input for consumers: they never re-transcribe rules.
+table manifest, an optional lint report (order-dependence warnings, which a
+producer MAY write to a sidecar file instead — <<lint-sidecar>>), and the
+original PARG source, bound together by a canonical checksum. The artifact
+is the ONLY parsing input for consumers: they never re-transcribe rules.
 
 The grammar section of the artifact is the portable Grammar JSON that
 the native engines — parsanol-rs, the Ruby native extension, and wasm —
@@ -36,11 +37,13 @@ A conforming artifact consumer SHALL:
 * verify the checksum at load time and fail loudly on mismatch, without
   silent fallback;
 * treat the artifact as immutable data;
+* accept envelopes with or without a `lint` section (<<lint-sidecar>>);
 * resolve referenced tables relative to the artifact's directory.
 
 A conforming artifact producer SHALL:
 
 * emit the canonical checksum specified in <<checksum>>;
+* emit `schema_version` on every new envelope (<<schema-version>>);
 * embed the original PARG source, making the artifact self-contained;
 * ship every referenced table with the artifact.
 
@@ -49,6 +52,7 @@ A conforming artifact producer SHALL:
 [source,json]
 ----
 {
+  "schema_version": "1.0.0",
   "version": "1.2.0",
   "grammar": "Demo",
   "shape": "parsanol-tree/v2",
@@ -83,9 +87,17 @@ A conforming artifact producer SHALL:
 }
 ----
 
+The `lint` member is optional: a producer MAY omit it from the envelope
+and write the lint report to a sidecar file instead (<<lint-sidecar>>).
+
 [cols="1,3"]
 |===
 | Field | Meaning
+
+| `schema_version`
+| the envelope schema version — a `major.minor.patch` string; this
+  document specifies major 1. Absent only on legacy artifacts, which
+  still load (<<schema-version>>)
 
 | `version`
 | grammar version from the PARG header
@@ -116,7 +128,8 @@ A conforming artifact producer SHALL:
 | table name → file name, resolved relative to the artifact
 
 | `lint`
-| recorded order-dependence warnings (PN 1)
+| optional compile-time order-dependence warnings (PN 1); a producer
+  MAY omit it and write a sidecar file instead (<<lint-sidecar>>)
 
 | `source`
 | the original `.parg` text
@@ -133,7 +146,8 @@ A conforming artifact producer SHALL:
   (<<validated>>)
 
 | `semantics_hash`
-| the behavior fingerprint — skips producer metadata and both digests
+| the behavior fingerprint — skips producer metadata (`schema_version`,
+  `compiler_version`, `unicode_tables`) and both digests
   (<<semantics-hash>>)
 
 | `render` / `derive`
@@ -147,6 +161,58 @@ A conforming artifact producer SHALL:
 | `compiler_version` / `unicode_tables`
 | producer provenance, excluded from the `semantics_hash`
 |===
+
+=== The envelope schema version [[schema-version]]
+
+Every newly produced envelope carries a top-level `schema_version`
+string: `"1.0.0"` for this edition of the specification. Loaders:
+
+* treat an envelope without `schema_version` as a legacy artifact and
+  still load it;
+* require the value to be a `major.minor.patch` string whose major
+  version is 1;
+* reject an unknown or malformed value with a clear error naming the
+  rejected value.
+
+`schema_version` is covered by the canonical checksum (<<checksum>>) and,
+like the other producer metadata, is excluded from `semantics_hash`
+(<<semantics-hash>>). `shape` and `edition` stay for loader
+compatibility.
+
+The schema version is bumped as follows:
+
+* major: a breaking change to the envelope contract, the checksum
+  algorithm, or the meaning of a field;
+* minor: additive optional fields an older loader can ignore;
+* patch: editorial or clarifying fixes that do not change the wire.
+
+=== The lint sidecar [[lint-sidecar]]
+
+`lint` (order-dependence warnings, PN 1) is compile-time-only metadata.
+A producer MAY omit `lint` from the envelope and write it to a sidecar
+file in the same directory instead. The sidecar file name is the
+artifact name with the trailing `.json` replaced by `.meta.json` (for
+example, `express.parg.json` → `express.parg.meta.json`), and its
+content is:
+
+[source,json]
+----
+{
+  "kind": "parg.lint-meta",
+  "schema_version": "1.0.0",
+  "artifact_checksum": "sha256:...",
+  "lint": { "order_warnings": ["..."] }
+}
+----
+
+* `artifact_checksum` is the canonical `checksum` (<<checksum>>) of the
+  envelope the sidecar describes.
+* A conforming artifact consumer SHALL accept envelopes with or without
+  `lint`; artifacts that carry `lint` remain valid.
+* `validated.lint_warnings`, the bake receipt (<<validated>>), stays in
+  the envelope.
+* When `lint` is omitted, the canonical checksum is simply computed over
+  the envelope without it; no special rule applies.
 
 == Canonical checksum [[checksum]]
 
@@ -211,11 +277,11 @@ a field read on the artifact, not an out-of-band claim.
 === The semantics hash [[semantics-hash]]
 
 `semantics_hash` is the sha256 over the canonical JSON of the envelope
-with the producer metadata (`compiler_version`, `unicode_tables`) and
-both digests (`checksum`, `byte_checksum`) excluded. It is stable across
-re-bakes by a newer compiler: a freshness gate can tell "re-baked by a
-newer producer" from "the grammar changed" without re-verifying by
-hand, and SHALL compare the hash, not the bytes.
+with the producer metadata (`schema_version`, `compiler_version`,
+`unicode_tables`) and both digests (`checksum`, `byte_checksum`)
+excluded. It is stable across re-bakes by a newer compiler: a freshness
+gate can tell "re-baked by a newer producer" from "the grammar changed"
+without re-verifying by hand, and SHALL compare the hash, not the bytes.
 
 == The packed carrier (.pargc) [[packed]]
 
@@ -299,6 +365,11 @@ assignment (PN 1).
 * `version` and `binding_version` move independently: model-side-only
   changes bump `binding_version` while the grammar checksum stays
   untouched.
+* `schema_version` governs the envelope contract itself, independently
+  of both (<<schema-version>>): major for a breaking change to the
+  envelope contract, the checksum algorithm, or field meaning; minor
+  for additive optional fields an older loader can ignore; patch for
+  editorial fixes that do not change the wire.
 
 A release ships the artifact, its tables, and the schema-consistent
 model versions together (PN 4); one release PR bumps all of them or CI
