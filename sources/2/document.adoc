@@ -37,7 +37,9 @@ A conforming artifact consumer SHALL:
 * verify the checksum at load time and fail loudly on mismatch, without
   silent fallback;
 * treat the artifact as immutable data;
-* accept envelopes with or without a `lint` section (<<lint-sidecar>>);
+* accept envelopes with or without a `lint` section (<<lint-sidecar>>)
+  and with or without the other compile-time metadata members
+  (<<metadata-sidecar>>);
 * resolve referenced tables relative to the artifact's directory.
 
 A conforming artifact producer SHALL:
@@ -45,7 +47,9 @@ A conforming artifact producer SHALL:
 * emit the canonical checksum specified in <<checksum>>;
 * emit `schema_version` on every new envelope (<<schema-version>>);
 * embed the original PARG source, making the artifact self-contained;
-* ship every referenced table with the artifact.
+* ship every referenced table with the artifact;
+* mark a host-runtime artifact (`host_only`, `customs` —
+  <<host-only-fields>>) and leave portable artifacts unmarked.
 
 == Envelope
 
@@ -160,7 +164,44 @@ and write the lint report to a sidecar file instead (<<lint-sidecar>>).
 
 | `compiler_version` / `unicode_tables`
 | producer provenance, excluded from the `semantics_hash`
+
+| `tests` / `docs`
+| embedded test sections (PN 5) and rule documentation (`##` comments)
+
+| `source_hash`
+| sha256 of the `source` text — the freshness pin
+
+| `states` / `state_defaults`
+| declared state slots (`name => kind`) and their initial default values
+  (PN 1 <<state>>); present only when declared
+
+| `dynamic`
+| `true` when the grammar uses runtime state atoms or declared defaults
+  (PN 1 <<state>>); absent otherwise
+
+| `customs` / `host_only`
+| the host-only extension boundary (PN 1 <<extension-boundary>>):
+  `customs` maps custom atom name to host class, `host_only` is `true`
+  beside it (<<host-only-fields>>)
+
+| `imports`
+| provenance of `use` imports resolved through an import map — `name`,
+  `path`, `version`, `checksum` (PN 1 <<use>>)
+
+| `tables`
+| table name to file name; inline `tables { ... }` declarations embed
+  their `rows` (PN 1 <<tables>>)
 |===
+
+=== Host-only and dynamic markers [[host-only-fields]]
+
+A host-only artifact (one carrying `custom` atom bindings, PN 1
+<<extension-boundary>>) declares `customs` (custom atom name → Ruby
+class name) and `"host_only": true`. A portable artifact carries
+neither field. A grammar using runtime state atoms or declared state
+defaults carries `"dynamic": true` (PN 1 <<state>>) and remains
+portable. Loaders SHALL NOT treat `dynamic` as host-only: state atoms
+evaluate in every engine.
 
 === The envelope schema version [[schema-version]]
 
@@ -213,6 +254,45 @@ content is:
   the envelope.
 * When `lint` is omitted, the canonical checksum is simply computed over
   the envelope without it; no special rule applies.
+
+=== Metadata stripping and the metadata sidecar [[metadata-sidecar]]
+
+Four envelope members are compile-time-only metadata, never read while
+parsing: `lint`, `source`, `docs`, and `tests` (the metadata fields). A
+producer MAY strip them from the runtime artifact (`metadata: :strip`,
+CLI `--strip-metadata`) and carry them in a sidecar file instead:
+
+* the stripped envelope removes the four fields and the byte-tier
+  `byte_checksum` (the bytes it attested no longer exist); the canonical
+  `checksum` is re-derived over the stripped payload; `semantics_hash`
+  and `source_hash` are preserved verbatim;
+* the sidecar file name is the artifact name with the trailing `.json`
+  replaced by `.meta.json`;
+* the sidecar kind remains `parg.lint-meta` and its `artifact_checksum`
+  is the stripped artifact's `checksum`; each omitted field present in
+  the metadata appears as an optional member (`lint`, `source`, `docs`,
+  `tests`). The lint-only form of <<lint-sidecar>> is the same object
+  without the three extra members:
+
+[source,json]
+----
+{
+  "kind": "parg.lint-meta",
+  "schema_version": "1.0.0",
+  "artifact_checksum": "sha256:...",
+  "lint": { "order_warnings": ["..."] },
+  "source": "...the original .parg text...",
+  "docs": { "...": "..." },
+  "tests": [ "..." ]
+}
+----
+
+* A conforming consumer SHALL load a stripped runtime artifact and parse
+  with it unchanged; the artifact's semantic content (entries, grammar,
+  bindings, preprocess, tables, render, derive) is untouched.
+* Operations that need the stripped metadata (re-running the embedded
+  test section from source, the pure-Ruby source-rebuild lane) report a
+  clear error naming the missing metadata when the artifact carries none.
 
 == Canonical checksum [[checksum]]
 
@@ -356,6 +436,122 @@ Artifacts are consumed natively by every backend:
 Bindings and preprocessing are applied to the parsanol-shape parse
 tree: capture collection, preprocessing steps, type cast, path
 assignment (PN 1).
+
+== Structured parse diagnostics and recovery [[diagnostics]]
+
+Every runtime returns the same machine-readable diagnostic object on a
+parse failure (rs#1010 / ruby#646). The object is the cross-runtime
+contract; the Rust engine is the source of truth and the C ABI and wasm
+bindings forward the same JSON.
+
+[source,json]
+----
+{
+  "code": "unexpected_token",
+  "offset": 7,
+  "line": 1,
+  "column": 8,
+  "expected": ["';'"],
+  "rule_path": ["main", "pair"],
+  "message": "Parse failed at offset 7 (line 1, column 8): expected ';'",
+  "severity": "error"
+}
+----
+
+[cols="1,3"]
+|===
+| Field | Meaning
+
+| `code`
+| stable machine-readable code (catalog below)
+
+| `offset`
+| UTF-8 byte offset into the input
+
+| `line`
+| 1-based line
+
+| `column`
+| 1-based character column since the last newline
+
+| `expected`
+| expected terminal labels at the failure, deduplicated and sorted in
+  byte order
+
+| `rule_path`
+| grammar rule names outermost-first (empty for bare portable grammars)
+
+| `message`
+| canonical message, identical for identical fields
+
+| `severity`
+| always `"error"` for parse diagnostics
+|===
+
+The diagnostic is deterministic: `expected` is sorted and
+deduplicated; `offset` is bytes and `column` counts characters;
+identical inputs on the tree walker, the bytecode VM, and the PARG
+artifact path produce byte-identical objects.
+
+The code catalog (all severity `error`; lint diagnostics are the
+separate warning-tier surface of PN 1 <<lint>> and PN 5):
+
+[cols="1,2"]
+|===
+| Code | Meaning
+
+| `unexpected_token` | a terminal failed before the end of input
+| `unexpected_eof` | a terminal failed at the end of input
+| `trailing_input` | the root matched but input remained unconsumed
+| `invalid_grammar` | the grammar itself was rejected
+| `internal_error` | an internal engine invariant failed
+| `input_too_large` | input exceeded the configured size limit
+| `recursion_limit` | rule recursion exceeded its budget
+| `call_depth_limit` | engine call depth exceeded its budget
+| `timeout` | the parse exceeded its time budget
+| `memory_limit` | the parse exceeded its memory budget
+| `builder_error` | a streaming builder rejected a node
+|===
+
+Wire doors: the artifact API returns the diagnostic (`ok:none` on
+acceptance, the diagnostic on a syntax rejection, an error for
+runtime aborts); the failure wire (`parsanol_parg_error` and the
+prepared variant) carries the legacy `offset`/`ranked` keys plus
+`code`, `line`, `column`, `expected`, `rule_path`, `message`, and
+`severity`; the wasm diagnostic door returns `{"ok": true, "shape": ...}`
+on acceptance or `{"ok": false, "diagnostic": {...}}` on a rejection.
+The Ruby FFI error appends the diagnostic JSON to its message as a
+marker line (`@@parsanol_diag:...`); the baked envelope wire is
+unchanged (grammar wires emitted for runtime serialization may carry an
+optional `rule_names` side table mapping atom id to rule name, which
+enables `rule_path`).
+
+=== Recovery [[recovery]]
+
+Best-effort syntax recovery never throws: on success it returns
+`{"ok": true, "shape": ...}`; on failure it returns the partial answer
+alongside the failure wire:
+
+[source,json]
+----
+{ "ok": false, "partial": { ... }, "error": { ... },
+  "resyncs": [ ... ], "captures": { ... }, "consumed_upto": 17 }
+----
+
+* `partial` is the deepest root-repetition prefix matched before the
+  failure, shaped like the root.
+* `error` is the diagnostic object above (with `offset`, `line`,
+  `column`, `expected`, `code`, `rule_path`, `message`, `severity`).
+* `resyncs` are the declared recovery spans consumed (PN 1 <<resync>>):
+  each carries the skipped text and its offsets.
+* `captures` is every capture observed before the failure
+  (best-effort).
+* `consumed_upto` is the furthest position any successful match ended.
+
+Recovery never fabricates success: the `ok: false` marker and `error`
+object are always present on a failed parse. Declared recovery
+productions (`resync rule = pattern`) let the grammar author own the
+skipped spans; engines perform no trial scan for a declared resync.
 
 == Versioning policy
 

@@ -41,12 +41,58 @@ pending ledger that records — rather than hides — divergences.
 the attribute map after bindings application; `bound_hash` is the
 SHA-256 of the canonical JSON of `bound`.
 
+== The conformance corpus (parsanol-rs)
+
+The cross-engine conformance corpus lives in parsanol-rs under
+`corpus/conformance`. Each case is a pair: `<name>.parg` — the source
+grammar, carrying its `test` section — and `<name>.json` — the
+reference compiler's compiled envelope, checksum-covered. A `.parg`
+without a sibling `.json` is an import helper (referenced through
+`use`, with no artifact of its own). The corpus rules:
+
+* a behavior change lands with its corpus change in the same commit;
+* every engine runs every case; a failing case blocks, always;
+* a case that exposes a divergence is added even when the fix is
+  pending;
+* compile-parity ignores provenance fields (the artifact binds to its
+  source through `source_hash`);
+* cases carry `accept` and `reject` expectations (including reject
+  `offset`/`rule` expectations, PN 5), `capture`/`example`/`shape`
+  assertions, and cite the normative rules they pin.
+
+Two gates run on the corpus: *compile-parity* (recompiling each `.parg`
+with the reference compiler reproduces the committed envelope modulo
+provenance) and the *replay* gate (every embedded test section passes on
+every engine — native and Ruby).
+
+== Structured diagnostics parity
+
+One shared fixture — `parg_diagnostics_parity.json`: the grammar source,
+an entry, and cases of input plus expected `ParseDiagnostic` object
+(PN 2 <<diagnostics>>) — drives the cross-runtime diagnostics gate.
+The Rust artifact path, the tree walker, the bytecode VM, the Ruby
+artifact parse path, and (through the C ABI / wasm doors) the Python
+and TypeScript runtimes MUST return the identical diagnostic object:
+the same `code`, `offset`, `line`, `column`, `expected`, `rule_path`,
+`message`, and `severity`.
+
+== Recovery metric gate
+
+Declared-resync recovery (PN 1 <<resync>>, PN 2 <<recovery>>) is
+measured by a seeded corruption stream — per-byte delete / substitute /
+insert / duplicate, `1 + (seed % 3)` bytes, over 64 seeds — applied to a
+recovery artifact's clean input. The Rust harness
+(`tests/recovery_metrics.rs`) and the Ruby harness
+(`spec/parsanol/parg/recovery_metrics_spec.rb`) MUST report the same
+recoverable fraction and precision; a count change in one without the
+twin is engine drift.
+
 == Promotion rule
 
 A case is promoted when the reference (Ruby) engine parses the input on
 the current artifact: the case freezes that input's tree, bound map, and
-bound hash. Reject inputs are promoted by absence: a corpus entry that
-fails to parse on the reference MUST NOT appear. Regeneration is part of
+bound hash. Reject inputs live in the case's `test` section as `reject`
+expectations (PN 5), not as corpus entries. Regeneration is part of
 the grammar PR pipeline; a corpus diff is a review artifact.
 
 == Runners

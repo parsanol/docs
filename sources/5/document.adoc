@@ -60,16 +60,86 @@ test {
 ```
 
 * `accept <string>` — the input MUST parse.
-* `reject <string>` — the input MUST fail to parse.
-* `example <string> { key: value ... }` — the input MUST parse, and the
-  bound result MUST contain each named pair (a subset match; values are
-  strings, integers, or booleans).
+* `reject <string>` — the input MUST fail to parse. An optional
+  expectation block pins the failure: `{ offset: N }` is the deepest
+  failure offset in bytes, `{ rule: "name" }` is the innermost rule whose
+  body owns the failing atom; both may be combined.
+* `capture <string> { path: value ... }` — the grammar-layer assertion:
+  the raw capture tree MUST contain each named pair. No bindings section
+  is needed.
+* `example <string> { path: value ... }` — the bindings-layer
+  assertion: the bound, preprocessed attribute hash MUST contain each
+  named pair (requires a `bindings` section).
+* `bind <string> { key: value ... }` — exact bound-map assertion (the
+  whole map must equal the expectation, including absent keys).
+* `shape <string> <tree>` — the whole-tree layer: the expectation is
+  the canonical flattened parse tree itself (text, array, or object).
+
+Expectations compare through one canonical form (terminals reduce to
+their text, structure recurses), so a test never passes on one engine
+and fails on another over representation differences. Expectation
+values may be strings, numbers, `true`/`false`, `null`, arrays, and
+nested objects.
+
+Capture expectations may use a **capture path** in place of a plain
+capture name: dots walk named hash keys and `name[]` unwraps an array
+field, with plain segments descending arrays transparently. In
+`capture` tests the path resolves against the raw capture tree
+(`capture "123" { pair.number: "123" }`); in `example` tests it resolves
+against the bound map (`example "AB" { items[].publisher: "AB" }`).
 
 Tests run *at compile time*: the build fails on the first failing
 expectation, exactly like the lint of PN 1. They are embedded in the
 artifact's `tests` section and re-runnable from the artifact
 (`Artifact#run_tests`), so a consumer's CI verifies the grammar's
 declared behaviour without any additional test scaffolding.
+
+== Machine-readable reports
+
+The tooling prints stable JSON reports for CI gates:
+
+* `parg test --json` — `{ "ok", "total", "passed", "failed",
+  "failures": [ { "code", "kind", "entry", "input", "message",
+  "offset", "rule", "expected", "actual" } ] }` with stable codes:
+  `test.parse_failed`, `test.reject_accepted`,
+  `test.reject_offset_mismatch`, `test.reject_rule_mismatch`,
+  `test.shape_mismatch`, `test.example_mismatch`, `test.capture_mismatch`,
+  `test.bind_mismatch`.
+* `parg lint --json` — `{ "ok", "errors", "warnings", "diagnostics":
+  [ { "code", "severity", "rule", "branch", "branches", "line",
+  "column", "message", "reason", "count", "fingerprint" } ] }`. An
+  order-dependent warning is grouped per rule and reason: one finding
+  carries the branch-pair `count`, the representative `branches`, and
+  its `fingerprint`. Lint codes are the `lint.*` codes of PN 1
+  (`lint.alternatives.shadow`, `.identical`, `.case_shadow`,
+  `.empty_shadow`, `.dead_nullable`, `.order_dependent`,
+  `lint.left_recursion`, `lint.authoring.undocumented`,
+  `lint.authoring.unpinned`, `lint.capture_unreferenced`,
+  `lint.upgrade.core_rule_duplicate`, and the remaining strategy codes).
+* `parg coverage --json` — rule/capture coverage over the grammar's test
+  section and optional suites: per-rule `attempted`/`matched`/`covered`,
+  per-capture `declared`/`observed`/`asserted`.
+* CLI errors with `--json` print `{ "ok": false, "error": { "class",
+  "message" }, "diagnostic": { ... } }` (the diagnostic when the error
+  carries one).
+
+Exit codes are stable: `0` success, `1` command failure (failing tests,
+lint errors, parse errors), `2` usage error, `3` `diff --check` below
+the requested level.
+
+=== Reviewed suppressions
+
+A lint warning can be suppressed by a reviewed baseline or an inline
+annotation:
+
+* `--baseline FILE`, or the sibling `<grammar>.lint-baseline.json` when
+  present — a JSON object with `fingerprints` (the warning fingerprints)
+  or an array of fingerprint strings;
+* an inline comment block directly above a rule containing
+  `# parg-lint: allow <code>` (the alias `order-dependence` maps to
+  `lint.alternatives.order_dependent`).
+
+A suppressed warning is not reported; rule errors are never suppressed.
 
 == Authoring ergonomics
 
@@ -138,8 +208,8 @@ ingestion end, operating on typed fields, never on raw identifier text.
 | `compile <file.parg> [-o out.json] [--bindings TARGET\|all] [--model-bindings FILE]`
 | compile to an artifact envelope (optionally writing per-target binding artifacts, or embedding a rule -> model sidecar)
 
-| `test <file> [--suite dir]`
-| run inline tests and external suites
+| `test <file> [--suite dir] [--json]`
+| run inline tests and external suites; `--json` prints the stable report
 
 | `schema <file>`
 | print the binding-requirements schema
@@ -159,8 +229,13 @@ ingestion end, operating on typed fields, never on raw identifier text.
 | `doc <file> [rule]`
 | print rule documentation
 
-| `lint <file> [--captures] [--suggest-upgrades]`
-| print lint errors and warnings (the dead-capture report is opt-in)
+| `lint <file> [--captures] [--suggest-upgrades] [--json] [--baseline FILE]`
+| print lint errors and warnings (the dead-capture report is opt-in);
+  `--json` emits structured diagnostics; `--baseline` (or the sibling
+  `.lint-baseline.json`) suppresses reviewed fingerprints
+
+| `coverage <file.parg> [--suite DIR] [--json]`
+| rule/capture coverage report over the grammar's test section
 
 | `fmt <file> [--check] \| --stdin`
 | canonical formatter (print, check, or filter stdin)
@@ -173,7 +248,18 @@ ingestion end, operating on typed fields, never on raw identifier text.
 
 | `generate <file\|artifact.json> --variant V --model model.json`
 | emit a render variant against a bound attribute map
+
+| `lsp`
+| language server: diagnostics (parse, import, lint, test, compile
+  errors with stable codes and spanned ranges), hover, completion,
+  formatting
 |===
+
+A `lsp` diagnostic carries a stable `code` — `grammar_parse_error`,
+`import_error`, `lint_error`, `test_failure`, `compile_error`, or the
+structured `lint.*` / `test.*` codes — together with the structured
+fields (`offset`, `line`, `column`, `expected`, `rule_path`,
+`severity`) in its `data` member and a spanned range.
 
 The artifact-side commands also exist as library doors: the normative
 text export (`export_text` - RFC 5234 ABNF or W3C EBNF) and the RFC 8785

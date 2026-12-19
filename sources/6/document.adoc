@@ -77,6 +77,46 @@ Non-scalar captures are refused for `string` casts by both engines:
 capture leaves (`Parsanol::Slice`, native leaf objects) are the shape
 contract's scalars.
 
+== Capture paths (introspection)
+
+An artifact exposes the capture schema it produces:
+`capture_paths(entry)` returns the explicit `as` captures of an entry's
+grammar as a deterministic schema (every entry when called without an
+argument). It is computed from the artifact's embedded grammar — no
+envelope field is added, so the cross-engine wire is unchanged — and
+the answer is identical across calls, recompilations, and engines:
+
+[source,json]
+----
+{ "entry": "main", "root": "root",
+  "captures": [
+    { "path": "comp", "name": "comp", "kind": "composite", "repeated": false },
+    { "path": "comp.name", "name": "name", "kind": "leaf", "repeated": false }
+  ],
+  "labels": ["comp", "name"] }
+----
+
+* `path` is the dot-joined chain of enclosing capture names, sorted by
+  path for a stable schema.
+* `kind` is `"leaf"` when the capture's value carries no nested capture
+  and `"composite"` when it does.
+* `repeated` is true when the capture sits under a repetition or
+  directly wraps one.
+* `labels` is the unique capture-name list, sorted.
+* Edition-2 implicit `Named` wrappers are compiler structure, not
+  grammar-authored captures, and are not listed.
+
+== Capture emission rules
+
+* A zero-length capture (`"" as name`) always succeeds and emits an
+  empty token — `value: ""` at the current position with zero length; it
+  is never skipped and never an error.
+* Duplicate explicit `as` capture names that would merge into one map
+  sequence are a compile error (PN 1 <<capture-uniqueness>>). Duplicate
+  names in different alternatives, at different nesting levels, or in
+  different repetition iterations stay legal (right-biased merge);
+  edition-2 implicit rule-name wrappers are exempt.
+
 == TypeScript materialization
 
 One interface per entry; one property per bound field path leaf.
