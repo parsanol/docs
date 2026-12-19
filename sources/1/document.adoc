@@ -44,6 +44,14 @@ A conforming PARG implementation SHALL:
 * implement the lexical rules and operators specified in this document;
 * apply PEG semantics — ordered choice, greedy repetition — without
   ambiguity;
+* evaluate the Unicode classes and word boundaries of <<unicode>>;
+* apply the minimal-first semantics of lazy repetition (<<lazy>>);
+* validate state declarations and reject the invalid state programs of
+  <<state>> at compile time;
+* reject a duplicate explicit capture name in one sequence
+  (<<capture-uniqueness>>);
+* refuse host-only `custom` atoms in portable output
+  (<<extension-boundary>>);
 * reject left-recursive grammars at compile time;
 * reject shadowed alternatives in the classes specified in <<lint>>;
 * expand `alt from_table` alternatives deterministically, longest-first.
@@ -58,8 +66,14 @@ A conforming PARG implementation SHALL:
   Sections (`grammar`, `entry`, `bindings`, `preprocess`) are
   line-oriented throughout.
 * The keywords `grammar`, `version`, `as`, `alt`, `from_table`,
-  `column`, `bindings`, `preprocess`, `entry`, `table_lookup` cannot
-  name or reference rules.
+  `column`, `ignore_case`, `bindings`, `preprocess`, `entry`,
+  `table_lookup` cannot name or reference rules.
+* A doubled number sign (`##`) starts a doc comment (PN 5); it attaches
+  to the rule that follows it and ships in the artifact's `docs` member.
+* A rule body is newline-terminated (`name = expression`) or,
+  written `name = { ... }`, self-delimiting: inside braces newlines and
+  comments are whitespace and the body extends to the matching `}`.
+  Both forms compile to the same atoms.
 
 == Terminals
 
@@ -84,9 +98,86 @@ A conforming PARG implementation SHALL:
 
 | `%x0D.0A`
 | a sequence of bytes: 0x0D then 0x0A
+
+| `%p{L}` / `%p{Nd}`
+| a Unicode general-category class (`GENERAL_CATEGORIES` codes)
+
+| `\w` `\W`
+| the Unicode word class and its complement (<<unicode>>)
+
+| `\d` `\D`
+| Unicode decimal digits `\p{Nd}` and their complement
+
+| `\s` `\S`
+| Unicode `White_Space` and its complement
+
+| `%c{name}`
+| a named character class (<<unicode>>)
+
+| `\b` `\B`
+| the word-boundary predicate over the `\w` set (zero-width)
+
+| `%i X` / `%s X`
+| prefix a literal or class-like primary: force case-insensitive /
+  case-sensitive matching
 |===
 
 String escapes are `\"`, `\\`, `\n`, `\t`, `\r`.
+
+=== Unicode classes and boundaries [[unicode]]
+
+PARG is Unicode-native by destination and byte-exact by contract: wire
+offsets and lengths are bytes, rendered columns count characters.
+
+The shorthand classes match one code point from a documented Unicode
+set. The set definitions below are the cross-engine contract: both
+compilers emit them verbatim as `Re` patterns, and every engine
+evaluates the same Unicode properties:
+
+[cols="1,3"]
+|===
+| Shorthand | Set
+
+| `\w`
+| `[\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control}]` — the UTS#18
+  word set (including combining marks)
+
+| `\W`
+| `[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control}]`
+
+| `\d`
+| `[\p{Nd}]` — Unicode decimal numbers
+
+| `\D`
+| `[^\p{Nd}]`
+
+| `\s`
+| `[\p{White_Space}]`
+
+| `\S`
+| `[^\p{White_Space}]`
+|===
+
+Named character classes `%c{name}` are a documented vocabulary of the
+same property sets — `word`, `digit`, `space`, `alpha`, `alnum`,
+`letter`, `upper`, `lower`, `title`, `mark`, `number`, `punct`,
+`symbol`, `separator`, `control`, `blank`, `xdigit`, `ascii`, `any`.
+An unknown name is a compile error naming it.
+
+`\b` and `\B` are zero-width predicates consuming nothing. At a
+position, let `left` be the code point ending there and `right` the
+code point starting there (out-of-input counts as non-word; `word(c)`
+is the `\w` set). `\b` holds iff `word(left) != word(right)`; `\B`
+asserts the negation. Boundaries observe raw adjacent text: injected
+skip trivia is never placed before them.
+
+`%i` before a literal or class-like primary (`%x…`, `%p{…}`, `%c{…}`,
+a shorthand, a builtin class) forces case-insensitive matching; `%s`
+forces case-sensitive (the default); the innermost prefix wins. Folded
+classes use **Unicode simple case folding** (`ſ` folds to `s`, `K` to
+`k`; `İ` and `ı` do not fold to `i`/`I`). Multi-character full folds
+are engine-specific and SHALL NOT be relied on in cross-engine
+grammars.
 
 == Operators
 
@@ -133,6 +224,34 @@ String escapes are `\"`, `\\`, `\n`, `\t`, `\r`.
 | `&x`
 | positive lookahead
 | `Lookahead(true)`
+
+| `*?x`
+| lazy zero or more (minimal first)
+| `LazyRepetition(0, ∞)`
+
+| `1*?x`
+| lazy one or more
+| `LazyRepetition(1, ∞)`
+
+| `2*4?x`
+| lazy two to four
+| `LazyRepetition(2, 4)`
+
+| `4?x`
+| lazy exactly four
+| `LazyRepetition(4, 4)`
+
+| `[? x ]`
+| lazy optional (absent until needed)
+| `LazyRepetition(0, 1, :maybe)`
+
+| `!<x`
+| negative behind-guard
+| `Lookbehind(false)`
+
+| `&<x`
+| positive behind-guard
+| `Lookbehind(true)`
 
 | `x as name`
 | capture: names the parse result
@@ -233,6 +352,15 @@ and makes its rules available as `NAME.rule`. Imports are recursive and
 cycles are compile errors. The artifact bakes the expansion, so
 consumers never resolve imports.
 
+An optional import map (JSON or YAML, discovered beside the grammar or
+passed with `--map`) pins each import to its path, version constraint,
+and source checksum. Resolution is deterministic: an explicit map entry
+wins, otherwise the configured import directories are searched in
+order; more than one distinct candidate is an ambiguity error naming
+every candidate. When an import map is active, the resolved imports'
+provenance (name, path, version, checksum) is recorded in the
+artifact's `imports` member (PN 2).
+
 === `render`
 
 [source]
@@ -258,6 +386,38 @@ derive urn "urn:{stage}:{code}"
 
 Top-level: a named `{field}` interpolation template over the bound map.
 
+=== `tables`
+
+[source]
+----
+tables {
+  stages {
+    { abbr: "WD", code: "draft" }
+    { abbr: "CD", code: "committee" }
+  }
+}
+----
+
+Inline tables: `tables { NAME { row ... } }`. A row is either an
+anonymous map `{ col: value, ... }` or a named map
+`NAME: { col: value, ... }` (the map key becomes the row's `name`
+column). Values are scalar literals (string, identifier, number). The
+compiler prefers inline tables over files on disk and embeds their rows
+in the artifact's table manifest (PN 2). External tables (YAML/JSON
+files referenced by name) remain supported.
+
+=== `resync`
+
+[source]
+----
+resync value = 1*( %x00-21 / %x23-2B / %x2D-5C / %x5E-7C / %x7E-10FFFF )
+----
+
+Declares a recovery pattern for a rule: on a failure the engine
+consumes the pattern's match at the failure point as an annotated error
+span and resumes the enclosing iteration (PN 2 <<recovery>>). A resync
+naming an unknown rule is a compile error.
+
 == Semantics
 
 PARG has PEG semantics: ordered choice, greedy repetition, no ambiguity.
@@ -267,6 +427,146 @@ is why the compile-time lint of <<lint>> exists.
 Left recursion — direct or indirect, in leftmost position — SHALL be
 rejected at compile time: an unguarded left-recursive PEG loops forever
 in every engine, so PARG refuses to emit such an artifact.
+
+== Lazy (minimal) repetition [[lazy]]
+
+The plain repetition operators are greedy and permitted: they consume as
+many iterations as they can and never give one back. The lazy forms add
+minimal-first matching: append `?` immediately after the repetition
+prefix (`*?x`, `1*?x`, `n*m?x`, `n?x`), or write `[? x ]` for a lazy
+optional. The `?` is part of the prefix.
+
+* *Standalone* (not a sequence element): a lazy repetition matches
+  exactly `min` iterations and stops (`*?x` matches empty; `1*?x`
+  matches exactly one `x`).
+* *Sequence element* (directly, or through a `Named` capture or an
+  `Entity` rule reference): try `k = min, min+1, ...` in order; for each
+  `k` match exactly `k` body iterations and attempt the rest of the
+  enclosing sequence. The first `k` whose continuation succeeds wins;
+  if every `k` fails, the sequence fails. This is regex lazy quantifier
+  backtracking, scoped to the enclosing sequence.
+* `max` still caps the expansion; a zero-width body match is counted
+  once and stops further expansion.
+* With several lazy repetitions in one sequence, the first changes
+  slowest and the last fastest.
+* A lazy repetition only expands against the continuation inside the
+  same `Sequence` atom; under a wrapper other than `Named`/`Entity` it
+  matches minimally. Worst-case expansion is a backtracking search and
+  can be quadratic in the number of iterations tried.
+
+== Runtime state [[state]]
+
+PARG carries per-parse mutable state slots alongside the grammar. Every
+state atom is data-only in the artifact and evaluates in both the Ruby
+interpreter and the Rust native engine. Slots are declared in the
+grammar header with a kind and an optional initial value:
+
+[source]
+----
+state fence: string = "```"         # scalar text slot (set / state / switch / eq)
+state mode: symbol                  # alias of string
+state q: stack = ["a", "b"]         # stack/queue slot (push / pop / peek / shift)
+state brace: counter = 0            # integer counter slot (inc / dec / count)
+state env: map = {"k": "v"}         # map slot (slot.key access)
+----
+
+The declared kinds are `string` (aliases `text` and `symbol`), `stack`,
+`counter`, and `map`. A default is seeded into the fresh capture state
+at the start of each parse; defaults never leak across parses. Absent
+slots otherwise read as the counter value `0`, the empty stack, the
+empty map, or an unset scalar.
+
+A state program is validated at compile time against the declarations:
+undeclared slots, wrong kinds, unreachable switch arms, condition
+mismatches, duplicate declarations, and unknown slot types are compile
+errors carrying the rule and source line/column. A malformed program
+never reaches an engine.
+
+State operations:
+
+[cols="1,2"]
+|===
+| Form | Meaning
+
+| `set slot = "literal"` / `set slot = ( expr )`
+| write a literal, or match `expr` and store its consumed text (zero-width; always succeeds)
+
+| `state slot` / `state map.key`
+| match the slot's stored value verbatim at the position and consume it
+
+| `switch slot { "value" -> rule _ -> rule }`
+| dispatch to a rule by the slot's current value; `_` is the default arm
+
+| `switch count { < 0 -> r  >= 5 -> r  == 2 -> r  _ -> r }`
+| conditional arms evaluated in declaration order; first match wins. Counter slots support `==`, `!=`, `<`, `<=`, `>`, `>=` against integer literals; text slots and map entries support `==` and `!=` against string literals; an arm may compare another slot of the same kind
+
+| `copy src -> dst`
+| copy a slot's value verbatim into the destination (any kind; zero-width)
+
+| `eq slot = "literal"`
+| zero-width assertion that a scalar text slot equals the literal
+
+| `push slot = ( expr )` / `push slot = "literal"`
+| append to a stack/queue slot
+
+| `pop slot` / `peek slot` / `shift slot`
+| match and consume the top (LIFO) / top without removing / oldest (FIFO) value
+
+| `inc slot` / `dec slot` / `count slot = N`
+| counter arithmetic (zero-width) and a zero-width equality assertion (signed integer)
+
+| `set env.k = ...` / `state env.k` / `eq env.k = ...`
+| map-slot entry operations; `switch env.k` dispatches on the entry
+
+| `state { expr }`
+| scoped state block: every state write inside is discarded when the block exits — on success and on failure — restoring the enclosing values
+|===
+
+State writes live in the capture store, so rollback follows the
+capture-scope discipline: a failed alternative branch rolls its state
+writes back; a failed sequence rolls back its earlier elements; a
+failed repetition iteration discards only its own writes; lookahead
+never persists state writes; `state { ... }` discards its inner writes
+at exit. State atoms are cache-unsafe (never memoized in the packrat
+cache) and the incremental path treats a state grammar as dynamic (a
+full derivation re-runs).
+
+The declaration metadata rides the envelope (`states`, `state_defaults`,
+`dynamic` — PN 2); defaults seed the entry root with a `StateSeed`
+atom. New atoms (`StateSwitchCond`, `StateMapSet`, `StateMapMatch`,
+`StateMapEq`, `StateSeed`) are additive — older artifacts load
+unchanged.
+
+== Capture uniqueness [[capture-uniqueness]]
+
+Two explicit `as` captures with the same name that would merge into one
+map sequence — including through rule references and optional siblings
+— are a compile error naming the rule and the line/column of both
+occurrences. Duplicate names in different alternatives, at different
+nesting levels, or in different repetition iterations are permitted.
+Edition-2 implicit rule-name wrappers are exempt (right-biased merge).
+
+A zero-length capture (`"" as name`) always succeeds and emits an empty
+token (`value: ""`) at the current position; it is never skipped and
+never an error.
+
+== Extension boundary: portable vs host-only [[extension-boundary]]
+
+Every construct the PARG language produces other than `custom` bindings
+is portable: literals and character classes, sequences, choices,
+repetitions, captures, lookahead and behind-guards, `atomic` rules, skip
+rules and captured trivia, `resync` patterns, all runtime state atoms,
+`alt from_table` tables, preprocess steps, bindings, in-file tests, and
+`render`/`derive`.
+
+`custom <name> = "<RubyClass>"` binds a Ruby atom class that exists only
+in a Ruby host: it compiles to a `CustomRef` atom plus the artifact's
+`customs` section (`name => "RubyClass"`). A host-runtime artifact is
+marked `"host_only": true` beside `customs`; portable artifacts carry
+neither field. `parsanol parg compile` is portable by default and
+refuses a grammar with a `custom` declaration, naming each custom atom,
+its bound host class, and the portable replacements; `--host` is the
+escape hatch that compiles a host-runtime grammar.
 
 == Compile-time lint [[lint]]
 
@@ -279,10 +579,20 @@ analysis on every alternative:
   silent-failure class of PEGs, made a build failure.
 * *ERROR — empty shadowing*: a non-final branch can match empty input.
 * *ERROR — duplicate* branches.
+* *ERROR — duplicate capture*: two explicit `as` captures of the same
+  name in one sequence (see <<capture-uniqueness>>).
 * *ERROR — left recursion* (see <<Semantics>>).
-* *WARNING — order-dependent*: branches share first bytes. The warning
-  is recorded in the artifact (`lint.order_warnings`) so that consumer
-  CI can review it.
+* *WARNING — order-dependent*: branches share first bytes. Warnings
+  are grouped per rule and reason (one finding per rule/reason, with the
+  branch-pair count and representative pairs). The warning list is
+  recorded in the artifact (`lint.order_warnings`) so that consumer CI
+  can review it.
+
+Lint findings are also available as structured diagnostics (code,
+severity, rule, line, column, message, plus the order-dependence
+grouping fields) through the tooling (PN 5). Reviewed baselines and
+inline `# parg-lint: allow <code>` annotations suppress warning
+fingerprints (PN 5).
 
 == Relationship to other specifications
 
